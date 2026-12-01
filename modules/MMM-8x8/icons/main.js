@@ -1,10 +1,12 @@
 const fs = require('fs').promises;
 const path = require('path');
 
-// Directory containing the JSON files
-const sourceDir = './icons';
-// Base directory for categorized folders
-const targetBaseDir = './categorized';
+// Source icon JSONs live in icons/icons/ (extracted from icons.zip; gitignored), and the
+// categorized output goes to icons/categories/ (gitignored) — where node_helper.js reads the
+// catalog. Both are resolved relative to this script so it runs regardless of the CWD.
+// To rebuild: `unzip icons.zip -d icons && node main.js` (from this folder).
+const sourceDir = path.join(__dirname, 'icons');
+const targetBaseDir = path.join(__dirname, 'categories');
 
 
 // Ensure the target base directory exists
@@ -17,19 +19,6 @@ const fileCategoryMap = {};
 
 (async () => {
 
-    const componentToHex = function (c) {
-        var hex = c.toString(16);
-        return hex.length == 1 ? "0" + hex : hex;
-    }
-    
-    const rgbToHex = function (r, g, b) {
-        return componentToHex(r) + componentToHex(g) + componentToHex(b);
-    }
-    
-    const toHexaArray = function (iconData) {
-        return iconData.map(r => r.map(c => rgbToHex(parseInt(c[0] * 255), parseInt(c[1] * 255), parseInt(c[2] * 255))))
-    }
-    
     try {
         // Read all files in the source directory
         const files = await fs.readdir(sourceDir);
@@ -51,13 +40,8 @@ const fileCategoryMap = {};
                         category = "other"
                     }
 
-                    const toHexa = json.body.icons.map(i => toHexaArray(i))
-                    json = {
-                        ...json,
-                        body: {
-                            icons: toHexa
-                        }
-                    }
+                    // Keep the raw icon unchanged (RGBA floats + delays). Conversion to hex
+                    // now happens at render time (MMM-8x8.js) and on the ESP device.
 
                     const categoryDir = path.join(targetBaseDir, category);
 

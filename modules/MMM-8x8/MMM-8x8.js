@@ -28,6 +28,11 @@ Module.register('MMM-8x8', {
   },
   start: function () {
     Log.info('Starting module: ' + this.name)
+    // Hand the Lambda url/key (from config.js env refs) to the node helper before any request.
+    this.sendSocketNotification('8x8_CONFIG', {
+      lambdaUrl: this.config.lambdaUrl,
+      lambdaApiKey: this.config.lambdaApiKey,
+    })
     this.update()
     this.initProps()
     setInterval(
@@ -36,12 +41,14 @@ Module.register('MMM-8x8', {
     );
   },
   update: function () {
-    if(this.prop.playAnimation) {
+    // Advance the animation preview — but DON'T rebuild the DOM while the user has an icon
+    // selected or a request is in flight. A mid-gesture rebuild would destroy the "set" button
+    // and swallow the click (the "UI refreshes and nothing happens" bug).
+    if(this.prop.playAnimation && this.prop.selectedIcon == null && !this.prop.isLoading) {
       this.prop.iconAnimationIndex += 1
       if(this.prop.iconAnimationIndex > 100) {
         this.prop.iconAnimationIndex = 0
       }
-      console.log(this.prop.iconAnimationIndex)
       this.updateDom()
     }
   },
@@ -57,7 +64,17 @@ Module.register('MMM-8x8', {
     this.sendSocketNotification('8x8_GET_CATEGORIES')
   },
   sendUpdateIcon: function() {
-    this.sendSocketNotification('8x8_UPDATE_ICON', this.prop.selectedIcon);
+    if (this.prop.selectedIcon == null) return;   // guard: nothing selected
+    // Config stores only the icon name; the ESP resolves it to raw icon data.
+    this.sendSocketNotification('8x8_UPDATE_ICON', { iconRef: this.prop.selectedIcon.name });
+  },
+  // --- color helpers (RGBA floats 0..1 -> hex) ----------------------------------------------
+  componentToHex: function (c) {
+    const hex = parseInt(c * 255).toString(16);
+    return hex.length === 1 ? '0' + hex : hex;
+  },
+  rgbToHex: function (r, g, b) {
+    return this.componentToHex(r) + this.componentToHex(g) + this.componentToHex(b);
   },
   refreshCurrentPageIcons: function () {
     
@@ -167,6 +184,9 @@ Module.register('MMM-8x8', {
 
     const gridContainer = document.createElement('div');
     gridContainer.className = 'iconPreview ' + 'iconPreview-' + size;
+    if (icon.name) {
+      gridContainer.title = icon.name.trim();   // native tooltip on hover
+    }
 
     let index = 0
     if(icon.isAnimation) {
@@ -183,9 +203,11 @@ Module.register('MMM-8x8', {
       }
       const cell = document.createElement('div');
       cell.className = "icon-cell-" + size
-      cell.style.backgroundColor = '#' + leds[row][col]
-      if(leds[row][col] == null || leds[row][col] === "000000" ) {
+      const px = leds[row] ? leds[row][col] : null
+      if(px == null || px.length < 3 || (px.length >= 4 && px[3] <= 0)) {
         cell.className += " icon-cell-hidden"
+      } else {
+        cell.style.backgroundColor = '#' + this.rgbToHex(px[0], px[1], px[2])
       }
       gridContainer.appendChild(cell);
     }

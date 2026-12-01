@@ -23,6 +23,8 @@ Module.register('MMM-8x8', {
     searchQuery: '',   // current text in the search box (a persistent name filter)
     isLoading: true,   // full-screen spinner — ONLY for the very first paint
     isSaving: false,   // AWS push in flight — localized dim+spinner, never blanks the UI
+    isPoweredOff: false, // panel switched off remotely — current preview blanks out
+    isPowerBusy: false,  // power on/off request in flight — disables the power button
     UPDATE_DOM_ANIMATION_TRANSITION: 0,
   },
   // Cached DOM references + animation registries so interactions can mutate in place
@@ -38,6 +40,7 @@ Module.register('MMM-8x8', {
     pause: String.fromCodePoint(0xe034),
     play: String.fromCodePoint(0xe037),    // play_arrow
     apply: String.fromCodePoint(0xe5c8),   // arrow_forward (set / upload)
+    power: String.fromCodePoint(0xe8ac),   // power_settings_new (switch panel on/off)
   },
   getStyles: function () {
     // material-symbols.css (vendored font) first, so this module's CSS can still size the icons.
@@ -92,8 +95,21 @@ Module.register('MMM-8x8', {
   },
   sendUpdateIcon: function() {
     if (this.prop.selectedIcon == null) return;   // guard: nothing selected
-    // Config stores only the icon name; the ESP resolves it to raw icon data.
-    this.sendSocketNotification('8x8_UPDATE_ICON', { iconRef: this.prop.selectedIcon.name });
+    this.sendSetIconByName(this.prop.selectedIcon.name)
+  },
+  // Push an icon to the panel by name (the only thing the ESP needs — it resolves the name
+  // to raw icon data). Shared by the "set" button and the power-on restore path.
+  sendSetIconByName: function(name) {
+    if (!name) return;
+    this.sendSocketNotification('8x8_UPDATE_ICON', { iconRef: name });
+  },
+  // Toggle the LED panel power. The Lambda remembers the last icon, so these are just power
+  // commands — switching on does NOT push an icon ref; the Lambda restores it.
+  togglePower: function() {
+    if (this.prop.isPowerBusy) return;   // guard: a power request is already in flight
+    this.prop.isPowerBusy = true
+    this.updatePowerButton()
+    this.sendSocketNotification(this.prop.isPoweredOff ? '8x8_POWER_ON' : '8x8_POWER_OFF')
   },
   // --- color helpers (RGBA floats 0..1 -> hex) ----------------------------------------------
   componentToHex: function (c) {
@@ -199,13 +215,29 @@ Module.register('MMM-8x8', {
         if (payload != null) {
           this.prop.currentIcon = payload
         }
-        // The current-icon GET is the second leg of a save; this is where the save finishes.
+        // The current-icon GET is the second leg of a save, a power-on restore, or the first-load
+        // readback. The browser readback always returns the real icon with a `poweredOff` flag, so
+        // derive the power state from it (this also makes a fresh page load reflect a panel left
+        // off — showing the last icon dimmed/frozen).
         this.prop.isSaving = false
+        this.prop.isPoweredOff = !!(payload && payload.poweredOff)
+        this.prop.isPowerBusy = false
+        this.updatePowerButton()
         if (this.refs.selectedGridEl) {
           this.refs.selectedGridEl.classList.remove('selected')
           this.refs.selectedGridEl = null
         }
         this.renderTopPanel()
+      } else if (notification === "8x8_POWER_RESP") {
+        // Panel switched off: blank the current preview and reflect the off state.
+        this.prop.isPoweredOff = true
+        this.prop.isPowerBusy = false
+        this.updatePowerButton()
+        this.renderTopPanel()
+      } else if (notification === "8x8_POWER_ON_RESP") {
+        // Switched on: the Lambda has restored the remembered icon — pull it to refresh the
+        // preview. isPowerBusy stays true until that readback lands (see 8x8_GET_ICON_RESP).
+        this.sendGetCurrentIcon()
       } else if (notification === "8x8_UPDATE_ICON_RESP") {
         // POST succeeded; keep isSaving true (current icon stays dimmed) until the follow-up
         // GET returns the freshly-set icon.
@@ -243,6 +275,10 @@ Module.register('MMM-8x8', {
         }
       } else if (notification === "ERROR") {
         this.prop.isSaving = false
+        // Power state is unchanged by a failed request — just clear the in-flight flag so the
+        // power button is clickable again for a retry.
+        this.prop.isPowerBusy = false
+        this.updatePowerButton()
         if (this.refs.topPanel) {
           // Re-enable the set button and un-dim the current icon so the user can retry.
           this.renderTopPanel()
@@ -391,7 +427,9 @@ Module.register('MMM-8x8', {
   // opts: { icon, onClick, accent (colored variant), disabled, extraClass }
   buildIconButton: function (opts) {
     const btn = document.createElement('button')
-    let cls = 'iconButton material-symbols-rounded'
+    // Most glyphs come from the subset Rounded font; a few (e.g. power_settings_new) only exist
+    // in the full Outlined font, so allow opting into it per-button via `outlined`.
+    let cls = 'iconButton ' + (opts.outlined ? 'material-symbols-outlined' : 'material-symbols-rounded')
     if (opts.accent) cls += ' iconButton--accent'
     if (opts.extraClass) cls += ' ' + opts.extraClass
     btn.className = cls
@@ -479,7 +517,38 @@ Module.register('MMM-8x8', {
       topDiv.appendChild(selCol)
       topDiv.appendChild(this.buildSetButton());
     }
-    topDiv.appendChild(this.buildCurrentIconPreview(this.prop.currentIcon, this.prop.isSaving))
+    if (this.prop.isPoweredOff) {
+      // Panel is off: keep showing the last icon, but frozen on its first frame (NOT registered
+      // for animation) and dimmed via the `poweredOff` class.
+      const offCol = document.createElement('div')
+      offCol.className = 'currentIconPreview poweredOff'
+      const grid = this.buildIconPreview(this.prop.currentIcon, false, 'medium')
+      this.paintCells(grid, grid._icon, 0)   // repaint on frame 0 (grid._icon is null-safe)
+      offCol.appendChild(grid)
+      topDiv.appendChild(offCol)
+    } else {
+      topDiv.appendChild(this.buildCurrentIconPreview(this.prop.currentIcon, this.prop.isSaving))
+    }
+  },
+  // Persistent top-right power button. Lives on the module root (not the top panel, which is
+  // rebuilt) so it stays put across re-renders.
+  buildPowerButton: function () {
+    const btn = this.buildIconButton({
+      icon: this.ICONS.power,
+      outlined: true,   // power_settings_new (U+E8AC) is only in the full Outlined font
+      extraClass: 'power-action',
+      onClick: this.togglePower.bind(this)
+    })
+    this.refs.powerButton = btn
+    this.updatePowerButton()
+    return btn
+  },
+  // Reflect power state on the button: disabled while a request is in flight, dimmed when off.
+  updatePowerButton: function () {
+    const btn = this.refs.powerButton
+    if (!btn) return
+    btn.disabled = this.prop.isPowerBusy
+    btn.classList.toggle('powered-off', this.prop.isPoweredOff)
   },
   buildClearSelectionButton: function () {
     return this.buildIconButton({
@@ -597,6 +666,7 @@ Module.register('MMM-8x8', {
     // this.refs.playBtn = playPauseAnimationButton
     // moduleDiv.appendChild(playPauseAnimationButton)
 
+    moduleDiv.appendChild(this.buildPowerButton())
     moduleDiv.appendChild(this.buildSearchBar())
     moduleDiv.appendChild(this.buildTopPanel())
     moduleDiv.appendChild(this.buildCatNavBar())

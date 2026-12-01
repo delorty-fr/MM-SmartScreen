@@ -10,6 +10,8 @@
   height: 100vh !important;
   display: flex;
   flex-direction: column;
+  /* Anchor absolutely-positioned controls (e.g. the top-right power button) to the panel. */
+  position: relative;
   /* Neutralise the global body text-shadow (e.g. WallberryTheme) — this is a white panel,
      so the inherited dark glyph shadow (seen on the search icon) is unwanted here. */
   text-shadow: none;
@@ -20,6 +22,20 @@
   right: 0;
   top: 0;
   margin: 12px;
+}
+
+/* Remote power on/off — persistent control in the top-right corner of the panel. */
+.power-action {
+  position: absolute;
+  right: 0;
+  top: 0;
+  margin: 12px;
+  z-index: 10;
+}
+
+/* Dimmed while the panel is switched off, to signal the "off" state. */
+.power-action.powered-off {
+  opacity: 0.45;
 }
 
 .top-panel {
@@ -297,6 +313,13 @@
 .currentIconPreview.saving .iconPreview {
   opacity: 0.35;
   transition: opacity 0.2s ease;
+}
+
+/* Powered off: the last icon stays visible (frozen on frame 0) but with its colours dimmed
+   down, signalling the panel is dark. */
+.currentIconPreview.poweredOff .iconPreview {
+  filter: brightness(0.4) saturate(0.7);
+  transition: filter 0.2s ease;
 }
 
 .currentIconPreview.saving .sk-pulse {

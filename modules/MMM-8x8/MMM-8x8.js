@@ -19,7 +19,8 @@ Module.register('MMM-8x8', {
     categories: [],
     iconAnimationIndex: 0,
     currentCategoryName: null,
-    playAnimation: false,
+    playAnimation: true,
+    searchQuery: '',   // current text in the search box (a persistent name filter)
     isLoading: true,   // full-screen spinner — ONLY for the very first paint
     isSaving: false,   // AWS push in flight — localized dim+spinner, never blanks the UI
     UPDATE_DOM_ANIMATION_TRANSITION: 0,
@@ -30,8 +31,17 @@ Module.register('MMM-8x8', {
   iconPreviews: [],   // [{ icon, gridEl }] for the selectable grid
   gridAnimated: [],   // grid preview elements whose icon.isAnimation (repainted each tick)
   topAnimated: [],    // top-panel preview elements whose icon.isAnimation
+  // Material Symbols Rounded glyphs (our vendored woff2 has no ligatures — address by codepoint).
+  ICONS: {
+    search: String.fromCodePoint(0xe8b6),
+    close: String.fromCodePoint(0xe5cd),
+    pause: String.fromCodePoint(0xe034),
+    play: String.fromCodePoint(0xe037),    // play_arrow
+    apply: String.fromCodePoint(0xe5c8),   // arrow_forward (set / upload)
+  },
   getStyles: function () {
-    return [`${this.name}.css`, 'spinkit.css', 'font-awesome.css']
+    // material-symbols.css (vendored font) first, so this module's CSS can still size the icons.
+    return ['material-symbols.css', `${this.name}.css`, 'spinkit.css', 'font-awesome.css']
   },
   start: function () {
     Log.info('Starting module: ' + this.name)
@@ -93,6 +103,10 @@ Module.register('MMM-8x8', {
   rgbToHex: function (r, g, b) {
     return this.componentToHex(r) + this.componentToHex(g) + this.componentToHex(b);
   },
+  // True when the search box holds a filter that should be applied to the shown icons.
+  hasQuery: function () {
+    return (this.prop.searchQuery || '').trim() !== ''
+  },
   refreshCurrentPageIcons: function () {
     // Show a spinner in the grid area only — the nav bar / top panel / play button stay put.
     this.setGridLoading()
@@ -100,13 +114,66 @@ Module.register('MMM-8x8', {
     const startIndex = this.config.iconsPerPage * this.prop.pageIndex
     const endIndex = startIndex + this.config.iconsPerPage - 1
 
-    this.sendSocketNotification('8x8_GET_CAT_ICONS', {
-      category: this.prop.currentCategoryName,
-      startIndex,
-      endIndex
-    });
+    // With a query, the page is a name-filtered slice (scoped to the current category, or all
+    // categories when none is selected); otherwise it's the plain current-category page.
+    if (this.hasQuery()) {
+      this.sendSocketNotification('8x8_SEARCH', {
+        query: this.prop.searchQuery.trim(),
+        category: this.prop.currentCategoryName || null,
+        startIndex,
+        endIndex
+      });
+    } else {
+      this.sendSocketNotification('8x8_GET_CAT_ICONS', {
+        category: this.prop.currentCategoryName,
+        startIndex,
+        endIndex
+      });
+    }
+  },
+  // Load the current category unfiltered (fetches its icon count, then page 0).
+  reloadCategory: function () {
+    this.prop.icons = []
+    this.prop.catIconsCount = 0
+    this.prop.lastPageIndex = 0
+    this.setGridLoading()
+    this.sendSocketNotification('8x8_GET_CAT_DETAILS', this.prop.currentCategoryName)
+  },
+  // --- search -------------------------------------------------------------------------------------
+  onSearchInput: function (value) {
+    this.prop.searchQuery = value
+    this.updateClearButton()
+    clearTimeout(this._searchDebounce)
+    this._searchDebounce = setTimeout(this.applyFilter.bind(this), 300)
+  },
+  clearSearch: function () {
+    clearTimeout(this._searchDebounce)
+    this.prop.searchQuery = ''
+    if (this.refs.searchInput) this.refs.searchInput.value = ''
+    this.updateClearButton()
+    this.applyFilter()
+  },
+  // Show the "x" clear button only when there's something to clear.
+  updateClearButton: function () {
+    if (this.refs.clearBtn) {
+      this.refs.clearBtn.style.visibility = this.prop.searchQuery ? 'visible' : 'hidden'
+    }
+  },
+  // (Re)load the current view from page 0 — filtered if there's a query, else the full category.
+  applyFilter: function () {
+    this.prop.pageIndex = 0
+    if (this.hasQuery()) {
+      this.refreshCurrentPageIcons()   // filtered page (its own match count)
+    } else if (this.prop.currentCategoryName) {
+      this.reloadCategory()            // filter removed -> show the whole category again
+    } else {
+      this.prop.icons = []
+      this.renderGrid()                // no category and no query -> empty grid
+    }
   },
   setCurrentCategory: function (categoryName) {
+    this.prop.currentCategoryName = categoryName
+
     // Move the active-category highlight surgically (no full rebuild).
     if (this.refs.catButtons) {
       Object.keys(this.refs.catButtons).forEach(name => {
@@ -114,16 +181,17 @@ Module.register('MMM-8x8', {
       })
     }
 
-    this.prop.currentCategoryName = categoryName
-    this.prop.icons = []
     this.prop.pageIndex = 0
-    this.prop.lastPageIndex = 0
-    this.prop.catIconsCount = 0
     this.prop.selectedIcon = null
     this.renderTopPanel()
 
-    this.setGridLoading()
-    this.sendSocketNotification('8x8_GET_CAT_DETAILS', this.prop.currentCategoryName)
+    // The search filter persists across category switches: re-apply it to the new category.
+    // It only stops when the box is cleared (x button or emptied text).
+    if (this.hasQuery()) {
+      this.refreshCurrentPageIcons()
+    } else {
+      this.reloadCategory()
+    }
   },
   socketNotificationReceived: function (notification, payload) {
     try {
@@ -148,6 +216,13 @@ Module.register('MMM-8x8', {
           this.prop.icons = payload
         }
         this.renderGrid()
+      } else if (notification === "8x8_SEARCH_RESP") {
+        if (payload != null) {
+          this.prop.catIconsCount = payload.iconsCount
+          this.prop.lastPageIndex = Math.max(0, Math.ceil(this.prop.catIconsCount / this.config.iconsPerPage) - 1)
+          this.prop.icons = Array.isArray(payload.icons) ? payload.icons : []
+          this.renderGrid()
+        }
       } else if (notification === "8x8_GET_CAT_DETAILS_RESP") {
         if (payload != null) {
           this.prop.iconAnimationIndex = 0
@@ -161,6 +236,10 @@ Module.register('MMM-8x8', {
           // First real data: swap the first-paint spinner for the full chrome (builds refs).
           this.prop.isLoading = false
           this.updateDom(this.prop.UPDATE_DOM_ANIMATION_TRANSITION)
+          // Select the first category by default so the grid isn't empty on load.
+          if (!this.prop.currentCategoryName && payload.length > 0) {
+            this.setCurrentCategory(payload[0])
+          }
         }
       } else if (notification === "ERROR") {
         this.prop.isSaving = false
@@ -308,18 +387,69 @@ Module.register('MMM-8x8', {
     }
     return currentIconPreviewsDiv
   },
+  // Reusable circular icon button: a Material Symbols Rounded glyph in a transparent circle.
+  // opts: { icon, onClick, accent (colored variant), disabled, extraClass }
+  buildIconButton: function (opts) {
+    const btn = document.createElement('button')
+    let cls = 'iconButton material-symbols-rounded'
+    if (opts.accent) cls += ' iconButton--accent'
+    if (opts.extraClass) cls += ' ' + opts.extraClass
+    btn.className = cls
+    btn.textContent = opts.icon
+    if (opts.disabled) btn.disabled = true
+    if (opts.onClick) btn.onclick = opts.onClick
+    return btn
+  },
   buildSetButton: function () {
-    let setCurrentIconButton = document.createElement('button');
-    setCurrentIconButton.className = 'fa-solid fa-circle-chevron-right upload-action';
-    setCurrentIconButton.disabled = this.prop.selectedIcon == null || this.prop.isSaving
-    setCurrentIconButton.onclick = function () {
+    const btn = this.buildIconButton({
+      icon: this.ICONS.apply,
+      accent: true,   // the "set" button is the coloured variant
+      extraClass: 'upload-action',
+      disabled: this.prop.selectedIcon == null || this.prop.isSaving,
+      onClick: function () {
         if (this.prop.selectedIcon == null || this.prop.isSaving) return
         this.prop.isSaving = true
         this.renderTopPanel()   // dim the current icon + spinner, disable this button
         this.sendUpdateIcon()
-    }.bind(this);
-    this.refs.setButton = setCurrentIconButton
-    return setCurrentIconButton
+      }.bind(this)
+    })
+    this.refs.setButton = btn
+    return btn
+  },
+  buildSearchBar: function () {
+    const wrap = document.createElement('div')
+    wrap.className = 'searchBarWrapper'
+
+    const field = document.createElement('div')
+    field.className = 'searchBarField'
+
+    const searchIcon = document.createElement('span')
+    searchIcon.className = 'searchIcon material-symbols-rounded'
+    searchIcon.textContent = this.ICONS.search
+
+    const input = document.createElement('input')
+    input.type = 'text'
+    input.className = 'searchBar'
+    input.placeholder = ''
+    input.value = this.prop.searchQuery
+    input.oninput = function (e) {
+      this.onSearchInput(e.target.value)
+    }.bind(this)
+    this.refs.searchInput = input
+
+    const clearBtn = document.createElement('button')
+    clearBtn.className = 'searchClear material-symbols-outlined'
+    clearBtn.textContent = this.ICONS.close
+    clearBtn.onclick = this.clearSearch.bind(this)
+    this.refs.clearBtn = clearBtn
+
+    field.appendChild(searchIcon)
+    field.appendChild(input)
+    field.appendChild(clearBtn)
+    wrap.appendChild(field)
+
+    this.updateClearButton()
+    return wrap
   },
   buildTopPanel: function () {
     let topDiv = document.createElement('div');
@@ -336,18 +466,45 @@ Module.register('MMM-8x8', {
     topDiv.innerHTML = ''
     this.topAnimated = []
 
+    // Reserve space below for the floating clear button only while an icon is selected.
+    if (this.prop.selectedIcon != null) topDiv.classList.add('has-selection')
+    else topDiv.classList.remove('has-selection')
+
     if (this.prop.selectedIcon != null) {
-      topDiv.appendChild(this.buildCurrentIconPreview(this.prop.selectedIcon, false))
+      // Newly-selected icon, with a clear (x) button beneath it to unselect.
+      const selCol = document.createElement('div')
+      selCol.className = 'selectedColumn'
+      selCol.appendChild(this.buildCurrentIconPreview(this.prop.selectedIcon, false))
+      selCol.appendChild(this.buildClearSelectionButton())
+      topDiv.appendChild(selCol)
       topDiv.appendChild(this.buildSetButton());
     }
     topDiv.appendChild(this.buildCurrentIconPreview(this.prop.currentIcon, this.prop.isSaving))
+  },
+  buildClearSelectionButton: function () {
+    return this.buildIconButton({
+      icon: this.ICONS.close,
+      extraClass: 'clearSelection-action',
+      onClick: this.clearSelection.bind(this)
+    })
+  },
+  // Unselect the pending icon so only the current icon is shown.
+  clearSelection: function () {
+    if (this.prop.isSaving) return
+    this.prop.selectedIcon = null
+    if (this.refs.selectedGridEl) {
+      this.refs.selectedGridEl.classList.remove('selected')
+      this.refs.selectedGridEl = null
+    }
+    this.renderTopPanel()
   },
   buildCatIcons: function () {
     let previewDiv = document.createElement('div');
     previewDiv.className = 'catIcons'
 
     let prevIconPageButton = document.createElement('button');
-    prevIconPageButton.className = 'fa-solid fa-chevron-left pageNav-action';
+    prevIconPageButton.className = 'material-symbols-outlined pageNav-action';
+    prevIconPageButton.textContent = '\ue5cb';   // Material Symbols codepoint: chevron_left
     prevIconPageButton.onclick = function () {
         this.prop.pageIndex = this.prop.pageIndex - 1;
         this.refreshCurrentPageIcons();
@@ -355,7 +512,8 @@ Module.register('MMM-8x8', {
     this.refs.prevBtn = prevIconPageButton
 
     let nextIconPageButton = document.createElement('button');
-    nextIconPageButton.className = 'fa-solid fa-chevron-right pageNav-action';
+    nextIconPageButton.className = 'material-symbols-outlined pageNav-action';
+    nextIconPageButton.textContent = '\ue5cc';   // Material Symbols codepoint: chevron_right
     nextIconPageButton.onclick = function () {
         this.prop.pageIndex = this.prop.pageIndex + 1;
         this.refreshCurrentPageIcons();
@@ -424,18 +582,19 @@ Module.register('MMM-8x8', {
         return moduleDiv
     }
 
-    let playPauseAnimationButton = document.createElement('button');
-    const playClass = this.prop.playAnimation ? ' fa-solid fa-circle-pause' : ' fa-solid fa-circle-play'
-    playPauseAnimationButton.className = 'playAnimation-action pageNav-action' + playClass;
-    playPauseAnimationButton.onclick = function () {
+    const playPauseAnimationButton = this.buildIconButton({
+      icon: this.prop.playAnimation ? this.ICONS.pause : this.ICONS.play,
+      extraClass: 'playAnimation-action',
+      onClick: function () {
         this.prop.playAnimation = !this.prop.playAnimation
-        // Toggle the icon surgically; the animation loop reads prop.playAnimation directly.
-        playPauseAnimationButton.className = 'playAnimation-action pageNav-action' +
-          (this.prop.playAnimation ? ' fa-solid fa-circle-pause' : ' fa-solid fa-circle-play')
-    }.bind(this);
+        // Toggle the glyph surgically; the animation loop reads prop.playAnimation directly.
+        playPauseAnimationButton.textContent = this.prop.playAnimation ? this.ICONS.pause : this.ICONS.play
+      }.bind(this)
+    })
     this.refs.playBtn = playPauseAnimationButton
     moduleDiv.appendChild(playPauseAnimationButton)
 
+    moduleDiv.appendChild(this.buildSearchBar())
     moduleDiv.appendChild(this.buildTopPanel())
     moduleDiv.appendChild(this.buildCatNavBar())
     moduleDiv.appendChild(this.buildCatIcons())

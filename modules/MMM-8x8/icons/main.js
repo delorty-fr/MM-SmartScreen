@@ -16,6 +16,8 @@ fs.mkdir(targetBaseDir, { recursive: true }).catch(err => console.error('Error e
 const categoryMap = {};
 // Object to store key-value pairs of filenames (without extensions) and their categories
 const fileCategoryMap = {};
+// Array of { name, nameLower, category, file } powering partial-name search in node_helper.js
+const nameIndex = [];
 
 (async () => {
 
@@ -55,6 +57,11 @@ const fileCategoryMap = {};
                     // Add to file-category map
                     fileCategoryMap[fileNameWithoutExt] = category;
 
+                    // Add to the name search index
+                    if (typeof json.name === 'string') {
+                        nameIndex.push({ name: json.name, nameLower: json.name.toLowerCase(), category, file });
+                    }
+
                     // Create the category directory if it doesn't exist
                     await fs.mkdir(categoryDir, { recursive: true });
 
@@ -91,6 +98,11 @@ const fileCategoryMap = {};
         const fileCategoryMapPath = path.join(targetBaseDir, 'file_category_map.json');
         await fs.writeFile(fileCategoryMapPath, JSON.stringify(sortedFileCategoryMap, null, 4));
         console.log(`File-category map saved to ${fileCategoryMapPath}`);
+
+        // Write the name search index (loaded directly by node_helper.js)
+        const nameIndexPath = path.join(targetBaseDir, 'name_index.json');
+        await fs.writeFile(nameIndexPath, JSON.stringify(nameIndex));
+        console.log(`Name index saved to ${nameIndexPath} (${nameIndex.length} icons)`);
 
     } catch (err) {
         console.error('Error reading source directory or processing files:', err);

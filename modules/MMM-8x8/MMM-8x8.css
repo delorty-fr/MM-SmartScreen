@@ -10,6 +10,9 @@
   height: 100vh !important;
   display: flex;
   flex-direction: column;
+  /* Neutralise the global body text-shadow (e.g. WallberryTheme) — this is a white panel,
+     so the inherited dark glyph shadow (seen on the search icon) is unwanted here. */
+  text-shadow: none;
 }
 
 .playAnimation-action {
@@ -27,11 +30,72 @@
   gap: 24px;
 }
 
-.upload-action {
-  background: none;
+/* Reserve room below for the clear button that floats under the newly-selected image. */
+.top-panel.has-selection {
+  padding-bottom: 52px;
+}
+
+/* Reusable circular icon button (play/pause, clear-selection, and the coloured "set" button). */
+.iconButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
   border: none;
-  font-size: xxx-large;
-  color: var(--color-main) ;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.1); /* transparent grey circle */
+  color: #fff; /* white glyph */
+  font-size: 24px;
+  /* plain, filled, bold glyphs */
+  font-variation-settings:
+    "FILL" 1,
+    "wght" 700,
+    "GRAD" 0,
+    "opsz" 24;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    filter 0.15s ease;
+}
+
+.iconButton:hover {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.iconButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Coloured variant — the "set / apply" button. */
+.iconButton--accent {
+  background: #2cde73;
+  color: #fff;
+}
+
+.iconButton--accent:hover {
+  background: #2cde73;
+  filter: brightness(0.95);
+}
+
+.iconButton--accent:disabled:hover {
+  filter: none;
+}
+
+/* New image + its clear (x) button. The button floats just below the image (absolute) so it
+   doesn't add height to the column — keeping the new and current images horizontally aligned. */
+.selectedColumn {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.selectedColumn .clearSelection-action {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 .catIcons {
@@ -46,6 +110,12 @@
   background: none;
   font-size: xxx-large;
   color: #e5e5e5;
+}
+
+/* The Material Symbols class sets its own font-size (24px); override it for the page-nav
+   chevrons with a more specific selector so they render large. */
+.catIcons > .pageNav-action {
+  font-size: 3.5rem;
 }
 
 .iconPreviewPage {
@@ -63,7 +133,7 @@
 
 .iconPreview {
   display: grid;
-  gap: 3px; 
+  gap: 3px;
   box-shadow: 0px 0px 12px 4px rgba(0, 0, 0, 0.35);
   background: linear-gradient(#383838, #181818);
   border-radius: 12px;
@@ -85,7 +155,9 @@
 /* Selection highlight — outline/box-shadow only, so it never shifts the grid layout. */
 .iconPreview {
   cursor: pointer;
-  transition: box-shadow 0.15s ease, transform 0.15s ease;
+  transition:
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
 }
 
 .iconPreview.selected {
@@ -93,6 +165,81 @@
   outline-offset: 3px;
   box-shadow: 0px 0px 16px 6px var(--color-main);
   transform: scale(1.04);
+}
+
+.searchBarWrapper {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  margin: 4px 0px 8px 0px;
+}
+
+.searchBarField {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(480px, 80%);
+  /* Subtle at rest; comes fully to life on focus. */
+  opacity: 0.5;
+  transition: opacity 0.2s ease;
+}
+
+.searchBarField:focus-within {
+  opacity: 1;
+}
+
+.searchIcon {
+  position: absolute;
+  left: 1.1rem;
+  color: #bdbdbd;
+  font-size: 1.3rem;
+  pointer-events: none; /* decorative — clicks go to the input */
+}
+
+.searchBar {
+  width: 100%;
+  /* Extra padding leaves room for the search icon (left) and the clear x (right). */
+  padding: 0.75rem 3rem 0.75rem 2.9rem;
+  border: 1px #ededed solid;
+  border-radius: 999px; /* fully rounded left/right ends (pill) */
+  background: white;
+  outline: none;
+  transition:
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.searchBar:focus {
+  border-color: var(--color-main);
+  /* Same layered shadow as the category selector, revealed only on focus. */
+  box-shadow:
+    2.8px 2.8px 2.2px rgba(0, 0, 0, 0.02),
+    6.7px 6.7px 5.3px rgba(0, 0, 0, 0.028),
+    12.5px 12.5px 10px rgba(0, 0, 0, 0.035),
+    22.3px 22.3px 17.9px rgba(0, 0, 0, 0.042),
+    41.8px 41.8px 33.4px rgba(0, 0, 0, 0.05),
+    100px 100px 80px rgba(0, 0, 0, 0.07);
+}
+
+/* Match the category buttons' typography: they set no font, so they use the browser's
+   default form-control font. The search field does the same by not overriding font-family
+   or font-size (the placeholder inherits the input's font automatically). */
+
+.searchClear {
+  position: absolute;
+  right: 0.6rem;
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: #bdbdbd;
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 0.35rem 0.5rem;
+}
+
+.searchClear:hover {
+  color: var(--color-main);
 }
 
 .catNavBarWrapper {
@@ -108,7 +255,8 @@
   position: relative;
   background: white;
   border: 1px #ededed solid;
-  box-shadow: 2.8px 2.8px 2.2px rgba(0, 0, 0, 0.02),
+  box-shadow:
+    2.8px 2.8px 2.2px rgba(0, 0, 0, 0.02),
     6.7px 6.7px 5.3px rgba(0, 0, 0, 0.028),
     12.5px 12.5px 10px rgba(0, 0, 0, 0.035),
     22.3px 22.3px 17.9px rgba(0, 0, 0, 0.042),
@@ -129,6 +277,8 @@
   padding: 0.75rem 1.5rem;
   background: transparent;
   cursor: pointer;
+  /* Display-only: category names are stored lowercase (used for matching); show them capitalized. */
+  text-transform: capitalize;
 }
 
 .catNavBar > button:not(:last-of-type) {

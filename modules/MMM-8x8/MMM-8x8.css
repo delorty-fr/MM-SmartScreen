@@ -303,7 +303,11 @@
   position: absolute;
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -50%);
+  /* Centre via negative margins, not transform: the sk-pulse keyframes animate
+     `transform` (scale), which would override translate(-50%, -50%) and knock the
+     spinner off-centre over the image while it pulses. */
+  margin-top: calc(var(--sk-size) / -2);
+  margin-left: calc(var(--sk-size) / -2);
 }
 
 /* In-grid loading spinner for category / page changes. */

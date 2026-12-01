@@ -30,10 +30,8 @@
   gap: 24px;
 }
 
-/* Reserve room below for the clear button that floats under the newly-selected image. */
-.top-panel.has-selection {
-  padding-bottom: 52px;
-}
+/* The clear button floats over the image's bottom edge (see .clearSelection-action),
+   so the panel needs no reserved space and the content below doesn't shift. */
 
 /* Reusable circular icon button (play/pause, clear-selection, and the coloured "set" button). */
 .iconButton {
@@ -83,8 +81,9 @@
   filter: none;
 }
 
-/* New image + its clear (x) button. The button floats just below the image (absolute) so it
-   doesn't add height to the column — keeping the new and current images horizontally aligned. */
+/* New image + its clear (x) button. The button floats over the image's bottom edge (absolute)
+   so it doesn't add height to the column — keeping the new and current images horizontally
+   aligned and leaving the content below unshifted. */
 .selectedColumn {
   position: relative;
   display: flex;
@@ -95,7 +94,8 @@
   position: absolute;
   top: 100%;
   left: 50%;
-  transform: translateX(-50%);
+  /* Pull the button up so it straddles the bottom edge of the image, sitting close to it. */
+  transform: translate(-50%, -50%);
 }
 
 .catIcons {

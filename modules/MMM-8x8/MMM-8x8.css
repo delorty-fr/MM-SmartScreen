@@ -82,6 +82,19 @@
   padding: var(--pixel-m);
 }
 
+/* Selection highlight — outline/box-shadow only, so it never shifts the grid layout. */
+.iconPreview {
+  cursor: pointer;
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.iconPreview.selected {
+  outline: 3px solid var(--color-main);
+  outline-offset: 3px;
+  box-shadow: 0px 0px 16px 6px var(--color-main);
+  transform: scale(1.04);
+}
+
 .catNavBarWrapper {
   display: flex;
   margin: 32px 0px 32px 0px;
@@ -127,6 +140,25 @@
   justify-content: center;
   margin-top: 24px;
   margin-bottom: 24px;
+  position: relative;
+}
+
+/* Saving to AWS: dim the current icon and float a spinner over it (no full-screen blank). */
+.currentIconPreview.saving .iconPreview {
+  opacity: 0.35;
+  transition: opacity 0.2s ease;
+}
+
+.currentIconPreview.saving .sk-pulse {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/* In-grid loading spinner for category / page changes. */
+.iconPreviewPage > .sk-pulse {
+  margin: auto;
 }
 
 .icon-cell-small {

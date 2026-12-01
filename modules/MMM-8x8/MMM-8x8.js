@@ -20,20 +20,30 @@ Module.register('MMM-8x8', {
     iconAnimationIndex: 0,
     currentCategoryName: null,
     playAnimation: false,
-    isLoading: true,
+    isLoading: true,   // full-screen spinner — ONLY for the very first paint
+    isSaving: false,   // AWS push in flight — localized dim+spinner, never blanks the UI
     UPDATE_DOM_ANIMATION_TRANSITION: 0,
   },
+  // Cached DOM references + animation registries so interactions can mutate in place
+  // instead of rebuilding the whole module subtree via updateDom().
+  refs: {},
+  iconPreviews: [],   // [{ icon, gridEl }] for the selectable grid
+  gridAnimated: [],   // grid preview elements whose icon.isAnimation (repainted each tick)
+  topAnimated: [],    // top-panel preview elements whose icon.isAnimation
   getStyles: function () {
     return [`${this.name}.css`, 'spinkit.css', 'font-awesome.css']
   },
   start: function () {
     Log.info('Starting module: ' + this.name)
+    this.refs = {}
+    this.iconPreviews = []
+    this.gridAnimated = []
+    this.topAnimated = []
     // Hand the Lambda url/key (from config.js env refs) to the node helper before any request.
     this.sendSocketNotification('8x8_CONFIG', {
       lambdaUrl: this.config.lambdaUrl,
       lambdaApiKey: this.config.lambdaApiKey,
     })
-    this.update()
     this.initProps()
     setInterval(
       this.update.bind(this),
@@ -41,16 +51,23 @@ Module.register('MMM-8x8', {
     );
   },
   update: function () {
-    // Advance the animation preview — but DON'T rebuild the DOM while the user has an icon
-    // selected or a request is in flight. A mid-gesture rebuild would destroy the "set" button
-    // and swallow the click (the "UI refreshes and nothing happens" bug).
-    if(this.prop.playAnimation && this.prop.selectedIcon == null && !this.prop.isLoading) {
-      this.prop.iconAnimationIndex += 1
-      if(this.prop.iconAnimationIndex > 100) {
-        this.prop.iconAnimationIndex = 0
-      }
-      this.updateDom()
+    // Advance the LED animation and repaint cells IN PLACE on every on-screen animated preview.
+    // No DOM creation, no updateDom() — so animations keep running even while an icon is
+    // selected or a save is in flight (they used to freeze because a full rebuild would have
+    // destroyed the "set" button mid-gesture).
+    if (!this.prop.playAnimation) return
+    this.prop.iconAnimationIndex += 1
+    if (this.prop.iconAnimationIndex > 100) {
+      this.prop.iconAnimationIndex = 0
     }
+    const index = this.prop.iconAnimationIndex
+    const repaint = (gridEl) => {
+      if (gridEl && gridEl._cells && gridEl._icon && gridEl._icon.isAnimation) {
+        this.paintCells(gridEl, gridEl._icon, index)
+      }
+    }
+    this.gridAnimated.forEach(repaint)
+    this.topAnimated.forEach(repaint)
   },
   initProps: function () {
     this.sendGetCategories()
@@ -77,94 +94,140 @@ Module.register('MMM-8x8', {
     return this.componentToHex(r) + this.componentToHex(g) + this.componentToHex(b);
   },
   refreshCurrentPageIcons: function () {
-    
-    console.log('refreshCurrentPageIcons', this.prop)
-
-    this.prop.isLoading = true;
-    this.updateDom(this.prop.UPDATE_DOM_ANIMATION_TRANSITION)
+    // Show a spinner in the grid area only — the nav bar / top panel / play button stay put.
+    this.setGridLoading()
 
     const startIndex = this.config.iconsPerPage * this.prop.pageIndex
     const endIndex = startIndex + this.config.iconsPerPage - 1
-    
-    this.sendSocketNotification('8x8_GET_CAT_ICONS', { 
+
+    this.sendSocketNotification('8x8_GET_CAT_ICONS', {
       category: this.prop.currentCategoryName,
-      startIndex, 
+      startIndex,
       endIndex
     });
   },
   setCurrentCategory: function (categoryName) {
-
-    console.log('setCurrentCategory', categoryName)
+    // Move the active-category highlight surgically (no full rebuild).
+    if (this.refs.catButtons) {
+      Object.keys(this.refs.catButtons).forEach(name => {
+        this.refs.catButtons[name].className = (name === categoryName) ? 'currentCatNav-action' : ''
+      })
+    }
 
     this.prop.currentCategoryName = categoryName
     this.prop.icons = []
     this.prop.pageIndex = 0
     this.prop.lastPageIndex = 0
     this.prop.catIconsCount = 0
+    this.prop.selectedIcon = null
+    this.renderTopPanel()
 
+    this.setGridLoading()
     this.sendSocketNotification('8x8_GET_CAT_DETAILS', this.prop.currentCategoryName)
-
   },
   socketNotificationReceived: function (notification, payload) {
     try {
-      console.log('socketNotificationReceived', notification, payload)
-      if(notification === "8x8_GET_ICON_RESP") {
-        if(payload != null) {
+      if (notification === "8x8_GET_ICON_RESP") {
+        if (payload != null) {
           this.prop.currentIcon = payload
-        } 
-      } else if(notification === "8x8_UPDATE_ICON_RESP") {
+        }
+        // The current-icon GET is the second leg of a save; this is where the save finishes.
+        this.prop.isSaving = false
+        if (this.refs.selectedGridEl) {
+          this.refs.selectedGridEl.classList.remove('selected')
+          this.refs.selectedGridEl = null
+        }
+        this.renderTopPanel()
+      } else if (notification === "8x8_UPDATE_ICON_RESP") {
+        // POST succeeded; keep isSaving true (current icon stays dimmed) until the follow-up
+        // GET returns the freshly-set icon.
         this.prop.selectedIcon = null
         this.sendGetCurrentIcon()
-      } else if(notification === "8x8_GET_ICONS_RESP") {
-        if(payload != null && Array.isArray(payload)) {
+      } else if (notification === "8x8_GET_ICONS_RESP") {
+        if (payload != null && Array.isArray(payload)) {
           this.prop.icons = payload
-        } 
-      } else if(notification === "8x8_GET_CAT_DETAILS_RESP") {
-        if(payload != null) {
-          this.prop.selectedIcon = null
+        }
+        this.renderGrid()
+      } else if (notification === "8x8_GET_CAT_DETAILS_RESP") {
+        if (payload != null) {
           this.prop.iconAnimationIndex = 0
           this.prop.catIconsCount = payload.iconsCount
           this.prop.lastPageIndex = Math.ceil(this.prop.catIconsCount / this.config.iconsPerPage) - 1
           this.refreshCurrentPageIcons()
-        } 
-      } else if(notification === "8x8_GET_CATEGORIES_RESP") {
-        if(payload != null) {
+        }
+      } else if (notification === "8x8_GET_CATEGORIES_RESP") {
+        if (payload != null) {
           this.prop.categories = payload
-        } 
+          // First real data: swap the first-paint spinner for the full chrome (builds refs).
+          this.prop.isLoading = false
+          this.updateDom(this.prop.UPDATE_DOM_ANIMATION_TRANSITION)
+        }
+      } else if (notification === "ERROR") {
+        this.prop.isSaving = false
+        if (this.refs.topPanel) {
+          // Re-enable the set button and un-dim the current icon so the user can retry.
+          this.renderTopPanel()
+        } else {
+          this.prop.isLoading = false
+          this.updateDom(this.prop.UPDATE_DOM_ANIMATION_TRANSITION)
+        }
       }
     } catch (e) {
       console.error(e)
-    } finally {
-      this.prop.isLoading = false;
-      this.updateDom(this.prop.UPDATE_DOM_ANIMATION_TRANSITION)
+    }
+  },
+  // --- rendering: cells -------------------------------------------------------------------------
+  // Repaint the 64 existing cell nodes of a grid in place (no DOM creation).
+  paintCells: function (gridEl, icon, animationIndex) {
+    const cells = gridEl._cells
+    let frame = 0
+    if (icon.isAnimation) {
+      frame = animationIndex % icon.body.icons.length
+    }
+    const leds = icon.body.icons[frame]
+
+    let row = 0
+    for (let i = 0; i < 64; i++) {
+      const col = i % 8
+      if (i !== 0 && col === 0) {
+        row += 1
+      }
+      const cell = cells[i]
+      const px = leds[row] ? leds[row][col] : null
+      if (px == null || px.length < 3 || (px.length >= 4 && px[3] <= 0)) {
+        cell.className = cell._baseClass + ' icon-cell-hidden'
+        cell.style.backgroundColor = ''
+      } else {
+        cell.className = cell._baseClass
+        cell.style.backgroundColor = '#' + this.rgbToHex(px[0], px[1], px[2])
+      }
     }
   },
   // --- DOM ---------------------------------------------------------------------------------------
   buildCatNavBar: function () {
-
-    console.log('buildCatNavBar', this.prop)
-
     const catNavDivWrapper = document.createElement('div')
     catNavDivWrapper.className = 'catNavBarWrapper'
 
     const catNavDiv = document.createElement('div')
     catNavDiv.className = 'catNavBar'
+    this.refs.catButtons = {}
     this.prop.categories?.forEach(catName => {
       let switchCatButton = document.createElement('button');
       switchCatButton.textContent = catName;
 
       if(catName === this.prop.currentCategoryName) {
-        console.log(catName === this.prop.currentCategoryName, catName, this.prop.currentCategoryName)
         switchCatButton.className = "currentCatNav-action"
       }
 
       switchCatButton.onclick = function () {
         this.setCurrentCategory(catName);
       }.bind(this);
+      this.refs.catButtons[catName] = switchCatButton
       catNavDiv.appendChild(switchCatButton)
     })
 
     catNavDivWrapper.appendChild(catNavDiv)
+    this.refs.catNavBar = catNavDiv
 
     return catNavDivWrapper
   },
@@ -188,83 +251,96 @@ Module.register('MMM-8x8', {
       gridContainer.title = icon.name.trim();   // native tooltip on hover
     }
 
-    let index = 0
-    if(icon.isAnimation) {
-      index = this.prop.iconAnimationIndex % icon.body.icons.length
-    }
-
-    const leds = icon.body.icons[index]
-
-    let row = 0
+    const cells = []
     for (let i = 0; i < 64; i++) {
-      const col = i % 8
-      if(i!== 0 && col === 0) {
-        row += 1
-      }
       const cell = document.createElement('div');
-      cell.className = "icon-cell-" + size
-      const px = leds[row] ? leds[row][col] : null
-      if(px == null || px.length < 3 || (px.length >= 4 && px[3] <= 0)) {
-        cell.className += " icon-cell-hidden"
-      } else {
-        cell.style.backgroundColor = '#' + this.rgbToHex(px[0], px[1], px[2])
-      }
+      cell._baseClass = "icon-cell-" + size
+      cell.className = cell._baseClass
+      cells.push(cell)
       gridContainer.appendChild(cell);
     }
+    // Keep the cell nodes + source icon on the element so animations can repaint in place.
+    gridContainer._cells = cells
+    gridContainer._icon = icon
+    this.paintCells(gridContainer, icon, this.prop.iconAnimationIndex)
 
     if(selectable) {
       gridContainer.onclick = function () {
-        this.prop.selectedIcon = icon
-        this.updateDom()
+        this.selectIcon(icon, gridContainer)
       }.bind(this);
     }
 
     return gridContainer
   },
-  buildPreview: function () {
-    let previewsDiv = document.createElement('div');
-    previewsDiv.className = 'iconPreviewPage';
-
-    this.prop.icons != null && this.prop.icons.forEach(i => {
-      previewsDiv.appendChild(this.buildIconPreview(i, true, 'small'))
-    });
-
-    return previewsDiv
-
+  // Surgical selection: move the highlight + refresh only the top panel. The 20-grid list and
+  // its scroll position are untouched.
+  selectIcon: function (icon, gridEl) {
+    if (this.prop.isSaving) return
+    this.prop.selectedIcon = icon
+    if (this.refs.selectedGridEl && this.refs.selectedGridEl !== gridEl) {
+      this.refs.selectedGridEl.classList.remove('selected')
+    }
+    gridEl.classList.add('selected')
+    this.refs.selectedGridEl = gridEl
+    this.renderTopPanel()
   },
-  buildCurrentIconPreview: function (icon) {
+  buildCurrentIconPreview: function (icon, saving) {
     let currentIconPreviewsDiv = document.createElement('div');
     currentIconPreviewsDiv.className = 'currentIconPreview'
-    if(this.prop.currentIcon == null) {
+    if (saving) {
+      currentIconPreviewsDiv.classList.add('saving')
+    }
+    if(icon == null) {
         let loadingDiv = document.createElement('div');
         loadingDiv.className = 'sk-pulse'
-        currentIconPreviewsDiv.appendChild(loadingDiv) 
+        currentIconPreviewsDiv.appendChild(loadingDiv)
     } else {
-      currentIconPreviewsDiv.appendChild(this.buildIconPreview(icon, false, 'medium'))
+      const grid = this.buildIconPreview(icon, false, 'medium')
+      currentIconPreviewsDiv.appendChild(grid)
+      if (icon.isAnimation) {
+        this.topAnimated.push(grid)
+      }
+      if (saving) {
+        let loadingDiv = document.createElement('div');
+        loadingDiv.className = 'sk-pulse'
+        currentIconPreviewsDiv.appendChild(loadingDiv)
+      }
     }
     return currentIconPreviewsDiv
+  },
+  buildSetButton: function () {
+    let setCurrentIconButton = document.createElement('button');
+    setCurrentIconButton.className = 'fa-solid fa-circle-chevron-right upload-action';
+    setCurrentIconButton.disabled = this.prop.selectedIcon == null || this.prop.isSaving
+    setCurrentIconButton.onclick = function () {
+        if (this.prop.selectedIcon == null || this.prop.isSaving) return
+        this.prop.isSaving = true
+        this.renderTopPanel()   // dim the current icon + spinner, disable this button
+        this.sendUpdateIcon()
+    }.bind(this);
+    this.refs.setButton = setCurrentIconButton
+    return setCurrentIconButton
   },
   buildTopPanel: function () {
     let topDiv = document.createElement('div');
     topDiv.className = 'top-panel'
-
-    let setCurrentIconButton = document.createElement('button');
-    setCurrentIconButton.className = 'fa-solid fa-circle-chevron-right upload-action';
-    setCurrentIconButton.disabled = this.prop.selectedIcon == null
-    setCurrentIconButton.onclick = function () {
-        this.prop.isLoading = true;
-        this.updateDom(this.prop.UPDATE_DOM_ANIMATION_TRANSITION)
-        this.sendUpdateIcon()
-    }.bind(this);
-
-    if(this.prop.selectedIcon != null) {
-      topDiv.appendChild(this.buildCurrentIconPreview(this.prop.selectedIcon))
-      topDiv.appendChild(setCurrentIconButton);
-    }
-    topDiv.appendChild(this.buildCurrentIconPreview(this.prop.currentIcon))
-
+    this.refs.topPanel = topDiv
+    this.renderTopPanel()
     return topDiv
+  },
+  // Rebuild ONLY the top panel from prop (cheap: 1-2 grids). Resets the top-panel animation
+  // registry so the animation loop keeps repainting the right previews.
+  renderTopPanel: function () {
+    const topDiv = this.refs.topPanel
+    if (!topDiv) return
+    topDiv.innerHTML = ''
+    this.topAnimated = []
 
+    if (this.prop.selectedIcon != null) {
+      topDiv.appendChild(this.buildCurrentIconPreview(this.prop.selectedIcon, false))
+      topDiv.appendChild(this.buildSetButton());
+    }
+    topDiv.appendChild(this.buildCurrentIconPreview(this.prop.currentIcon, this.prop.isSaving))
   },
   buildCatIcons: function () {
     let previewDiv = document.createElement('div');
@@ -272,51 +348,92 @@ Module.register('MMM-8x8', {
 
     let prevIconPageButton = document.createElement('button');
     prevIconPageButton.className = 'fa-solid fa-chevron-left pageNav-action';
-    prevIconPageButton.disabled = this.prop.pageIndex === 0
     prevIconPageButton.onclick = function () {
         this.prop.pageIndex = this.prop.pageIndex - 1;
         this.refreshCurrentPageIcons();
     }.bind(this);
+    this.refs.prevBtn = prevIconPageButton
 
     let nextIconPageButton = document.createElement('button');
     nextIconPageButton.className = 'fa-solid fa-chevron-right pageNav-action';
-    nextIconPageButton.disabled = this.prop.pageIndex === this.prop.lastPageIndex
     nextIconPageButton.onclick = function () {
         this.prop.pageIndex = this.prop.pageIndex + 1;
         this.refreshCurrentPageIcons();
     }.bind(this);
+    this.refs.nextBtn = nextIconPageButton
+
+    const page = document.createElement('div')
+    page.className = 'iconPreviewPage'
+    this.refs.iconPreviewPage = page
 
     previewDiv.appendChild(prevIconPageButton)
-    previewDiv.appendChild(this.buildPreview())
+    previewDiv.appendChild(page)
     previewDiv.appendChild(nextIconPageButton)
+
+    this.renderGrid()
 
     return previewDiv
   },
+  // Show a spinner in the grid area without destroying the surrounding chrome.
+  setGridLoading: function () {
+    const page = this.refs.iconPreviewPage
+    if (!page) return
+    page.innerHTML = ''
+    this.iconPreviews = []
+    this.gridAnimated = []
+    this.refs.selectedGridEl = null
+    const pulse = document.createElement('div')
+    pulse.className = 'sk-pulse'
+    page.appendChild(pulse)
+  },
+  // (Re)populate ONLY the icon grid from prop.icons, rebuilding the animation registry and
+  // restoring the selection highlight if the selected icon is on this page.
+  renderGrid: function () {
+    const page = this.refs.iconPreviewPage
+    if (!page) return
+    page.innerHTML = ''
+    this.iconPreviews = []
+    this.gridAnimated = []
+    this.refs.selectedGridEl = null
+
+    ;(this.prop.icons || []).forEach(icon => {
+      const grid = this.buildIconPreview(icon, true, 'small')
+      if (this.prop.selectedIcon != null && this.prop.selectedIcon === icon) {
+        grid.classList.add('selected')
+        this.refs.selectedGridEl = grid
+      }
+      this.iconPreviews.push({ icon, gridEl: grid })
+      if (icon.isAnimation) {
+        this.gridAnimated.push(grid)
+      }
+      page.appendChild(grid)
+    })
+
+    if (this.refs.prevBtn) this.refs.prevBtn.disabled = this.prop.pageIndex === 0
+    if (this.refs.nextBtn) this.refs.nextBtn.disabled = this.prop.pageIndex === this.prop.lastPageIndex
+  },
   getDom: function () {
-
-    console.log('getDom', this.prop)
-
     let moduleDiv = document.createElement('div');
     moduleDiv.className = 'MM8x8';
+    this.refs = { moduleDiv }
 
     if(this.prop.isLoading) {
         let loadingDiv = document.createElement('div');
         loadingDiv.className = 'sk-pulse'
-        moduleDiv.appendChild(loadingDiv) 
+        moduleDiv.appendChild(loadingDiv)
         return moduleDiv
     }
 
     let playPauseAnimationButton = document.createElement('button');
-    playPauseAnimationButton.className = 'playAnimation-action pageNav-action';
-    if(this.prop.playAnimation) {
-      playPauseAnimationButton.className += ' fa-solid fa-circle-pause';
-    } else {
-      playPauseAnimationButton.className += ' fa-solid fa-circle-play';
-    }
+    const playClass = this.prop.playAnimation ? ' fa-solid fa-circle-pause' : ' fa-solid fa-circle-play'
+    playPauseAnimationButton.className = 'playAnimation-action pageNav-action' + playClass;
     playPauseAnimationButton.onclick = function () {
         this.prop.playAnimation = !this.prop.playAnimation
-        this.updateDom(this.prop.UPDATE_DOM_ANIMATION_TRANSITION)
+        // Toggle the icon surgically; the animation loop reads prop.playAnimation directly.
+        playPauseAnimationButton.className = 'playAnimation-action pageNav-action' +
+          (this.prop.playAnimation ? ' fa-solid fa-circle-pause' : ' fa-solid fa-circle-play')
     }.bind(this);
+    this.refs.playBtn = playPauseAnimationButton
     moduleDiv.appendChild(playPauseAnimationButton)
 
     moduleDiv.appendChild(this.buildTopPanel())

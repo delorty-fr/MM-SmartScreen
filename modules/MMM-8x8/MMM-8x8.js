@@ -582,17 +582,20 @@ Module.register('MMM-8x8', {
         return moduleDiv
     }
 
-    const playPauseAnimationButton = this.buildIconButton({
-      icon: this.prop.playAnimation ? this.ICONS.pause : this.ICONS.play,
-      extraClass: 'playAnimation-action',
-      onClick: function () {
-        this.prop.playAnimation = !this.prop.playAnimation
-        // Toggle the glyph surgically; the animation loop reads prop.playAnimation directly.
-        playPauseAnimationButton.textContent = this.prop.playAnimation ? this.ICONS.pause : this.ICONS.play
-      }.bind(this)
-    })
-    this.refs.playBtn = playPauseAnimationButton
-    moduleDiv.appendChild(playPauseAnimationButton)
+    // Play/pause animation button — hidden for now (animation stays on via prop.playAnimation).
+    // Un-comment to show the top-right toggle again; all the on/off logic (update(), the
+    // playAnimation prop) remains intact.
+    // const playPauseAnimationButton = this.buildIconButton({
+    //   icon: this.prop.playAnimation ? this.ICONS.pause : this.ICONS.play,
+    //   extraClass: 'playAnimation-action',
+    //   onClick: function () {
+    //     this.prop.playAnimation = !this.prop.playAnimation
+    //     // Toggle the glyph surgically; the animation loop reads prop.playAnimation directly.
+    //     playPauseAnimationButton.textContent = this.prop.playAnimation ? this.ICONS.pause : this.ICONS.play
+    //   }.bind(this)
+    // })
+    // this.refs.playBtn = playPauseAnimationButton
+    // moduleDiv.appendChild(playPauseAnimationButton)
 
     moduleDiv.appendChild(this.buildSearchBar())
     moduleDiv.appendChild(this.buildTopPanel())

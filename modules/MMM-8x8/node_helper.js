@@ -177,11 +177,13 @@ module.exports = NodeHelper.create({
                   return;
                 }
 
-                allFileContents.push(JSON.parse(data));
+                // Store at the file's own index so the response keeps the sorted
+                // order regardless of the order the async reads complete in.
+                allFileContents[index] = JSON.parse(data);
                 filesReadCount++;
 
                 if (filesReadCount === filesToRead.length) {
-                  this.sendSocketNotification("8x8_GET_ICONS_RESP", allFileContents);
+                  this.sendSocketNotification("8x8_GET_ICONS_RESP", allFileContents.filter(Boolean));
                 }
               });
             }

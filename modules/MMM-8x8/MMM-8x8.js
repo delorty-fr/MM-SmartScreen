@@ -113,7 +113,9 @@ Module.register('MMM-8x8', {
   },
   // --- color helpers (RGBA floats 0..1 -> hex) ----------------------------------------------
   componentToHex: function (c) {
-    const hex = parseInt(c * 255).toString(16);
+    // Round to nearest (not truncate) so the legacy float path matches the optimized
+    // "rrggbb" format, which is likewise round(c*255). Off by at most 1/255 either way.
+    const hex = Math.round(c * 255).toString(16);
     return hex.length === 1 ? '0' + hex : hex;
   },
   rgbToHex: function (r, g, b) {
@@ -309,12 +311,22 @@ Module.register('MMM-8x8', {
       }
       const cell = cells[i]
       const px = leds[row] ? leds[row][col] : null
-      if (px == null || px.length < 3 || (px.length >= 4 && px[3] <= 0)) {
+      // Resolve the cell to a CSS color, supporting both icon formats so sources can
+      // migrate independently:
+      //   - optimized: "rrggbb" hex string (off pixel = null)
+      //   - legacy:    [r,g,b,a] floats 0..1 (off = absent / fewer than 3 / alpha <= 0)
+      let color = null
+      if (typeof px === 'string') {
+        color = '#' + px
+      } else if (px != null && px.length >= 3 && !(px.length >= 4 && px[3] <= 0)) {
+        color = '#' + this.rgbToHex(px[0], px[1], px[2])
+      }
+      if (color == null) {
         cell.className = cell._baseClass + ' icon-cell-hidden'
         cell.style.backgroundColor = ''
       } else {
         cell.className = cell._baseClass
-        cell.style.backgroundColor = '#' + this.rgbToHex(px[0], px[1], px[2])
+        cell.style.backgroundColor = color
       }
     }
   },

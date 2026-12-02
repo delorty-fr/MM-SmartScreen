@@ -1,12 +1,15 @@
 const fs = require('fs').promises;
 const path = require('path');
 
-// Source icon JSONs live in icons/icons/ (extracted from icons.zip; gitignored), and the
-// categorized output goes to icons/categories/ (gitignored) — where node_helper.js reads the
-// catalog. Both are resolved relative to this script so it runs regardless of the CWD.
-// To rebuild: `unzip icons.zip -d icons && node main.js` (from this folder).
-const sourceDir = path.join(__dirname, 'icons');
-const targetBaseDir = path.join(__dirname, 'categories');
+// Source = a flat folder of icon JSONs (e.g. icons/icons/, extracted from icons.zip; gitignored).
+// Target = the categorized output (icons/categories/ by default) that node_helper.js reads.
+// Both are overridable as CLI arguments (resolved from the CWD); otherwise they default to this
+// script's folder, so it still runs regardless of where it's invoked from:
+//   node categorize-icons.js [sourceDir] [targetDir]
+// e.g.  unzip icons.zip -d icons && node categorize-icons.js              (defaults)
+//       node categorize-icons.js /path/to/flat-icons /path/to/categories  (custom dirs)
+const sourceDir = process.argv[2] ? path.resolve(process.argv[2]) : path.join(__dirname, 'icons');
+const targetBaseDir = process.argv[3] ? path.resolve(process.argv[3]) : path.join(__dirname, 'categories');
 
 
 // Ensure the target base directory exists
@@ -42,8 +45,8 @@ const nameIndex = [];
                         category = "other"
                     }
 
-                    // Keep the raw icon unchanged (RGBA floats + delays). Conversion to hex
-                    // now happens at render time (MMM-8x8.js) and on the ESP device.
+                    // The icon is copied unchanged — this script only sorts icons into category
+                    // folders. Any pixel-format conversion is a separate concern (see optimize.js).
 
                     const categoryDir = path.join(targetBaseDir, category);
 

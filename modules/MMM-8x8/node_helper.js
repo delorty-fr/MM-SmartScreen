@@ -98,7 +98,7 @@ module.exports = NodeHelper.create({
     }
 
     // AWS calls need the config; bail (and surface an error) if it hasn't arrived/been set.
-    if ((notification === '8x8_UPDATE_ICON' || notification === '8x8_GET_ICON' || notification === '8x8_POWER_OFF' || notification === '8x8_POWER_ON') && !LAMBDA_URL) {
+    if ((notification === '8x8_UPDATE_ICON' || notification === '8x8_GET_ICON' || notification === '8x8_POWER_OFF' || notification === '8x8_POWER_ON' || notification === '8x8_SET_BRIGHTNESS') && !LAMBDA_URL) {
       console.log('8x8: LAMBDA_URL not configured; ignoring', notification)
       this.sendSocketNotification('ERROR')
       return;
@@ -118,6 +118,24 @@ module.exports = NodeHelper.create({
       request(options, (error, response, body) => {
         if (!error && response.statusCode === 200) {
           this.sendSocketNotification('8x8_UPDATE_ICON_RESP')
+        } else {
+          this.sendSocketNotification("ERROR");
+        }
+      })
+    } else if (notification === '8x8_SET_BRIGHTNESS') {
+      const options = {
+        url: LAMBDA_URL,
+        method: 'POST',
+        headers: {
+          'X-Api-Key': LAMBDA_API_KEY,
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ brightness: body && body.brightness })
+      };
+      request(options, (error, response, body) => {
+        if (!error && response.statusCode === 200) {
+          this.sendSocketNotification('8x8_BRIGHTNESS_RESP')
         } else {
           this.sendSocketNotification("ERROR");
         }

@@ -25,6 +25,9 @@ Module.register('MMM-8x8', {
     isSaving: false,   // AWS push in flight — localized dim+spinner, never blanks the UI
     isPoweredOff: false, // panel switched off remotely — current preview blanks out
     isPowerBusy: false,  // power on/off request in flight — disables the power button
+    brightness: 3,       // active brightness level (1=low, 2=med, 3=high)
+    isBrightnessBusy: false, // brightness request in flight
+    brightnessMenuOpen: false, // the popup brightness/power menu is visible
     UPDATE_DOM_ANIMATION_TRANSITION: 0,
   },
   // Cached DOM references + animation registries so interactions can mutate in place
@@ -41,6 +44,9 @@ Module.register('MMM-8x8', {
     play: String.fromCodePoint(0xe037),    // play_arrow
     apply: String.fromCodePoint(0xe5c8),   // arrow_forward (set / upload)
     power: String.fromCodePoint(0xe8ac),   // power_settings_new (switch panel on/off)
+    brightnessLow:  String.fromCodePoint(0xe1ad),  // brightness_low  (level 1)
+    brightnessMed:  String.fromCodePoint(0xe1c6),  // brightness_medium (level 2)
+    brightnessHigh: String.fromCodePoint(0xe1ac),  // brightness_high (level 3)
   },
   getStyles: function () {
     // material-symbols.css (vendored font) first, so this module's CSS can still size the icons.
@@ -98,18 +104,47 @@ Module.register('MMM-8x8', {
     this.sendSetIconByName(this.prop.selectedIcon.name)
   },
   // Push an icon to the panel by name (the only thing the ESP needs — it resolves the name
-  // to raw icon data). Shared by the "set" button and the power-on restore path.
+  // to raw icon data). Used by the "set" button.
   sendSetIconByName: function(name) {
     if (!name) return;
     this.sendSocketNotification('8x8_UPDATE_ICON', { iconRef: name });
   },
-  // Toggle the LED panel power. The Lambda remembers the last icon, so these are just power
-  // commands — switching on does NOT push an icon ref; the Lambda restores it.
+  // Toggle the LED panel power. The Lambda remembers the last icon + brightness, so these are just
+  // power commands — switching on restores the remembered icon at the last set brightness.
   togglePower: function() {
     if (this.prop.isPowerBusy) return;   // guard: a power request is already in flight
     this.prop.isPowerBusy = true
-    this.updatePowerButton()
+    this.updateBrightnessMenu()
     this.sendSocketNotification(this.prop.isPoweredOff ? '8x8_POWER_ON' : '8x8_POWER_OFF')
+  },
+  // Commit the current brightness level to the backend. Called on slider RELEASE (not during the
+  // drag) so sliding stays smooth and doesn't spam the Lambda.
+  commitBrightness: function(level) {
+    if (level < 1 || level > 3) return
+    this.prop.isBrightnessBusy = true
+    this.sendSocketNotification('8x8_SET_BRIGHTNESS', { brightness: level })
+  },
+  // Open/close the popup brightness+power menu. While open, a document-level click listener closes
+  // it on any outside click (clicks on the trigger or inside the panel are ignored).
+  toggleBrightnessMenu: function() {
+    this.setBrightnessMenuOpen(!this.prop.brightnessMenuOpen)
+  },
+  setBrightnessMenuOpen: function(open) {
+    this.prop.brightnessMenuOpen = open
+    if (this.refs.brightnessMenu) this.refs.brightnessMenu.classList.toggle('open', open)
+    if (this.refs.brightnessButton) this.refs.brightnessButton.classList.toggle('menu-open', open)
+    if (open) {
+      // Defer so the click that opened the menu doesn't immediately close it.
+      this._menuOutsideClick = (e) => {
+        if (this.refs.brightnessMenu && this.refs.brightnessMenu.contains(e.target)) return
+        if (this.refs.brightnessButton && this.refs.brightnessButton.contains(e.target)) return
+        this.setBrightnessMenuOpen(false)
+      }
+      setTimeout(() => document.addEventListener('click', this._menuOutsideClick), 0)
+    } else if (this._menuOutsideClick) {
+      document.removeEventListener('click', this._menuOutsideClick)
+      this._menuOutsideClick = null
+    }
   },
   // --- color helpers (RGBA floats 0..1 -> hex) ----------------------------------------------
   componentToHex: function (c) {
@@ -217,14 +252,16 @@ Module.register('MMM-8x8', {
         if (payload != null) {
           this.prop.currentIcon = payload
         }
-        // The current-icon GET is the second leg of a save, a power-on restore, or the first-load
-        // readback. The browser readback always returns the real icon with a `poweredOff` flag, so
-        // derive the power state from it (this also makes a fresh page load reflect a panel left
+        // The current-icon GET is the second leg of a save, a power/brightness change, or the
+        // first-load readback. The browser readback returns the real icon plus `poweredOff` and
+        // `brightness`, so derive on/off + level from it (a fresh page load reflects a panel left
         // off — showing the last icon dimmed/frozen).
         this.prop.isSaving = false
         this.prop.isPoweredOff = !!(payload && payload.poweredOff)
         this.prop.isPowerBusy = false
-        this.updatePowerButton()
+        this.prop.brightness = (payload && payload.brightness != null) ? payload.brightness : 3
+        this.prop.isBrightnessBusy = false
+        this.updateBrightnessMenu()
         if (this.refs.selectedGridEl) {
           this.refs.selectedGridEl.classList.remove('selected')
           this.refs.selectedGridEl = null
@@ -234,12 +271,19 @@ Module.register('MMM-8x8', {
         // Panel switched off: blank the current preview and reflect the off state.
         this.prop.isPoweredOff = true
         this.prop.isPowerBusy = false
-        this.updatePowerButton()
+        this.updateBrightnessMenu()
         this.renderTopPanel()
       } else if (notification === "8x8_POWER_ON_RESP") {
-        // Switched on: the Lambda has restored the remembered icon — pull it to refresh the
-        // preview. isPowerBusy stays true until that readback lands (see 8x8_GET_ICON_RESP).
+        // Switched on: the Lambda restored the remembered icon + brightness — pull it to refresh
+        // the preview. isPowerBusy stays true until that readback lands (see 8x8_GET_ICON_RESP).
         this.sendGetCurrentIcon()
+      } else if (notification === "8x8_BRIGHTNESS_RESP") {
+        // Level POST succeeded. Keep the local (optimistic) value — do NOT re-GET: a readback can
+        // hit an eventually-consistent DynamoDB replica that still holds the previous level and
+        // would make the slider snap back. The icon itself didn't change, so nothing else needs a
+        // refresh; just clear the busy flag.
+        this.prop.isBrightnessBusy = false
+        this.updateBrightnessMenu()
       } else if (notification === "8x8_UPDATE_ICON_RESP") {
         // POST succeeded; keep isSaving true (current icon stays dimmed) until the follow-up
         // GET returns the freshly-set icon.
@@ -277,10 +321,11 @@ Module.register('MMM-8x8', {
         }
       } else if (notification === "ERROR") {
         this.prop.isSaving = false
-        // Power state is unchanged by a failed request — just clear the in-flight flag so the
-        // power button is clickable again for a retry.
+        // Power/brightness state is unchanged by a failed request — just clear the in-flight flags
+        // so the popup controls are usable again for a retry.
         this.prop.isPowerBusy = false
-        this.updatePowerButton()
+        this.prop.isBrightnessBusy = false
+        this.updateBrightnessMenu()
         if (this.refs.topPanel) {
           // Re-enable the set button and un-dim the current icon so the user can retry.
           this.renderTopPanel()
@@ -542,25 +587,90 @@ Module.register('MMM-8x8', {
       topDiv.appendChild(this.buildCurrentIconPreview(this.prop.currentIcon, this.prop.isSaving))
     }
   },
-  // Persistent top-right power button. Lives on the module root (not the top panel, which is
-  // rebuilt) so it stays put across re-renders.
-  buildPowerButton: function () {
+  // Persistent top-right trigger button. Lives on the module root (not the top panel, which is
+  // rebuilt) so it stays put across re-renders. Clicking opens the brightness/power popup; its
+  // glyph reflects the current level (dimmed when the panel is off).
+  buildBrightnessButton: function () {
     const btn = this.buildIconButton({
-      icon: this.ICONS.power,
-      outlined: true,   // power_settings_new (U+E8AC) is only in the full Outlined font
-      extraClass: 'power-action',
-      onClick: this.togglePower.bind(this)
+      icon: this.ICONS.brightnessHigh,
+      outlined: true,   // brightness/power glyphs live in the full Outlined font
+      extraClass: 'brightness-action',
+      onClick: this.toggleBrightnessMenu.bind(this)
     })
-    this.refs.powerButton = btn
-    this.updatePowerButton()
+    this.refs.brightnessButton = btn
+    this.updateBrightnessButton()
     return btn
   },
-  // Reflect power state on the button: disabled while a request is in flight, dimmed when off.
-  updatePowerButton: function () {
-    const btn = this.refs.powerButton
+  // Reflect the active level on the trigger glyph; dimmed via `powered-off` when the panel is off.
+  updateBrightnessButton: function () {
+    const btn = this.refs.brightnessButton
     if (!btn) return
-    btn.disabled = this.prop.isPowerBusy
+    const glyphs = { 1: this.ICONS.brightnessLow, 2: this.ICONS.brightnessMed, 3: this.ICONS.brightnessHigh }
+    btn.textContent = glyphs[this.prop.brightness] || this.ICONS.brightnessHigh
     btn.classList.toggle('powered-off', this.prop.isPoweredOff)
+  },
+  // Popup panel below the trigger: a vertical slider (3 levels) + a power toggle. Built once on the
+  // module root and shown/hidden via the `open` class. The slider is disabled while the panel is off.
+  buildBrightnessMenu: function () {
+    // getDom() rebuilds the subtree from scratch — drop any outside-click listener from a prior
+    // build and start closed so a stale listener can't leak or fire on a detached node.
+    if (this._menuOutsideClick) { document.removeEventListener('click', this._menuOutsideClick); this._menuOutsideClick = null }
+    this.prop.brightnessMenuOpen = false
+
+    const menu = document.createElement('div')
+    menu.className = 'brightness-menu'
+    menu.onclick = (e) => e.stopPropagation()   // clicks inside never bubble to the outside-close
+
+    const label = document.createElement('div')
+    label.className = 'brightness-menu-label'
+    this.refs.brightnessLabel = label
+
+    const slider = document.createElement('input')
+    slider.type = 'range'
+    slider.min = '1'; slider.max = '3'; slider.step = '1'
+    slider.className = 'brightness-slider'
+    // Live feedback while dragging — update local state + glyph/label only, NO network call.
+    slider.oninput = () => {
+      this.prop.brightness = parseInt(slider.value, 10)
+      this.updateBrightnessButton()
+      this.updateBrightnessLabel()
+    }
+    // Commit on release (mouseup / touchend / keyboard commit) — this is the debounce.
+    slider.onchange = () => this.commitBrightness(parseInt(slider.value, 10))
+    this.refs.brightnessSlider = slider
+
+    const powerBtn = this.buildIconButton({
+      icon: this.ICONS.power,
+      outlined: true,
+      extraClass: 'brightness-menu-power',
+      onClick: this.togglePower.bind(this)
+    })
+    this.refs.menuPowerButton = powerBtn
+
+    menu.appendChild(label)
+    menu.appendChild(slider)
+    menu.appendChild(powerBtn)
+    this.refs.brightnessMenu = menu
+    this.updateBrightnessMenu()
+    return menu
+  },
+  updateBrightnessLabel: function () {
+    if (!this.refs.brightnessLabel) return
+    const names = { 1: 'Low', 2: 'Med', 3: 'High' }
+    this.refs.brightnessLabel.textContent = this.prop.isPoweredOff ? 'Off' : (names[this.prop.brightness] || 'High')
+  },
+  // Sync the whole popup (slider value + disabled, label, power button state) with prop.
+  updateBrightnessMenu: function () {
+    if (this.refs.brightnessSlider) {
+      this.refs.brightnessSlider.value = String(this.prop.brightness || 3)
+      this.refs.brightnessSlider.disabled = this.prop.isPoweredOff
+    }
+    if (this.refs.menuPowerButton) {
+      this.refs.menuPowerButton.disabled = this.prop.isPowerBusy
+      this.refs.menuPowerButton.classList.toggle('powered-off', this.prop.isPoweredOff)
+    }
+    this.updateBrightnessLabel()
+    this.updateBrightnessButton()
   },
   buildClearSelectionButton: function () {
     return this.buildIconButton({
@@ -678,7 +788,8 @@ Module.register('MMM-8x8', {
     // this.refs.playBtn = playPauseAnimationButton
     // moduleDiv.appendChild(playPauseAnimationButton)
 
-    moduleDiv.appendChild(this.buildPowerButton())
+    moduleDiv.appendChild(this.buildBrightnessButton())
+    moduleDiv.appendChild(this.buildBrightnessMenu())
     moduleDiv.appendChild(this.buildSearchBar())
     moduleDiv.appendChild(this.buildTopPanel())
     moduleDiv.appendChild(this.buildCatNavBar())

@@ -10,7 +10,7 @@
   height: 100vh !important;
   display: flex;
   flex-direction: column;
-  /* Anchor absolutely-positioned controls (e.g. the top-right power button) to the panel. */
+  /* Anchor absolutely-positioned controls (e.g. the top-right brightness button) to the panel. */
   position: relative;
   /* Neutralise the global body text-shadow (e.g. WallberryTheme) — this is a white panel,
      so the inherited dark glyph shadow (seen on the search icon) is unwanted here. */
@@ -24,17 +24,110 @@
   margin: 12px;
 }
 
-/* Remote power on/off — persistent control in the top-right corner of the panel. */
-.power-action {
+/* Brightness/power trigger — top-right, shifted 24px in from the corner; opens the menu below it. */
+.brightness-action {
   position: absolute;
   right: 0;
   top: 0;
-  margin: 12px;
+  margin: 36px;   /* 12px base + 24px inward shift (left & top) */
   z-index: 10;
 }
 
-/* Dimmed while the panel is switched off, to signal the "off" state. */
-.power-action.powered-off {
+/* Dimmed while the panel is off, to signal the "off" state. */
+.brightness-action.powered-off {
+  opacity: 0.45;
+}
+
+/* Popup panel below the trigger: vertical slider + power toggle. Hidden until `.open`.
+   Centered horizontally on the trigger icon: the trigger's center sits 34px from the panel's
+   right edge (12px margin + 22px half of the 44px button), so right:34px + translateX(50%) aligns
+   the menu's center to it. */
+.brightness-menu {
+  position: absolute;
+  top: 88px;          /* just below the trigger: 36px margin + 44px button + 8px gap */
+  right: 58px;        /* trigger center from the right edge: 36px margin + 22px half-button */
+  transform: translateX(50%);
+  z-index: 11;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 12px;
+  border-radius: 16px;
+  background: white;
+  color: #222;
+  /* Same layered shadow as the search bar on focus (down-right), plus a faint top-left shadow +
+     hairline so the panel's top/left edges stay visible against the white background. */
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    -2px -2px 6px rgba(0, 0, 0, 0.06),
+    2.8px 2.8px 2.2px rgba(0, 0, 0, 0.02),
+    6.7px 6.7px 5.3px rgba(0, 0, 0, 0.028),
+    12.5px 12.5px 10px rgba(0, 0, 0, 0.035),
+    22.3px 22.3px 17.9px rgba(0, 0, 0, 0.042),
+    41.8px 41.8px 33.4px rgba(0, 0, 0, 0.05),
+    100px 100px 80px rgba(0, 0, 0, 0.07);
+}
+.brightness-menu.open {
+  display: flex;
+}
+.brightness-menu-label {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+}
+
+/* Vertical range input. writing-mode is the modern vertical orientation; the -webkit-appearance
+   fallback covers the Electron/Chromium that MagicMirror runs on. */
+/* Fully custom vertical slider. `appearance:none` drops the native widget (whose track can't be
+   recoloured) and `writing-mode:vertical-lr` gives the vertical orientation; we then draw a
+   light-grey track + a coloured thumb ourselves. */
+.brightness-slider {
+  appearance: none;
+  -webkit-appearance: none;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 8px;
+  height: 120px;
+  background: #e0e0e0;     /* the track, light grey */
+  border-radius: 999px;
+  cursor: pointer;
+}
+.brightness-slider:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* Track pseudo-elements also light grey (some engines draw the track separately from the box). */
+.brightness-slider::-webkit-slider-runnable-track {
+  background: #e0e0e0;
+  border-radius: 999px;
+}
+.brightness-slider::-moz-range-track {
+  background: #e0e0e0;
+  border-radius: 999px;
+}
+/* Coloured round thumb. */
+.brightness-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color-main);
+  border: 2px solid #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.brightness-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color-main);
+  border: 2px solid #fff;
+}
+
+/* Power toggle inside the panel; dimmed when the panel is off. */
+.brightness-menu-power.powered-off {
   opacity: 0.45;
 }
 

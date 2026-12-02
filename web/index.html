@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>8x8 LED Controller</title>
+
+  <!-- Same stylesheets the mirror module declares in getStyles(), served as static assets.
+       material-symbols.css references ./fonts/*.woff2, copied alongside by web/build.mjs.
+       Font Awesome is listed by the module but unused by it, so it is intentionally omitted. -->
+  <link rel="stylesheet" href="material-symbols.css">
+  <link rel="stylesheet" href="spinkit.css">
+  <link rel="stylesheet" href="MMM-8x8.css">
+
+  <style>
+    html, body { margin: 0; padding: 0; background: #fff; }
+    /* .MM8x8 already sets height:100vh; just let it fill. */
+    #mm8x8-root { display: block; }
+  </style>
+</head>
+<body>
+  <div id="mm8x8-root"></div>
+
+  <!-- shim.js defines window.Module/Log and the sendSocketNotification->fetch adapter,
+       then MMM-8x8.js (the UNMODIFIED mirror module) calls Module.register, then the
+       shim boots the instance on DOMContentLoaded. -->
+  <script src="shim.js"></script>
+  <script src="MMM-8x8.js"></script>
+</body>
+</html>

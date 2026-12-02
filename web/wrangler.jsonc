@@ -1,0 +1,13 @@
+{
+  // Cloudflare Pages project config for the 8x8 LED controller.
+  //   Build:  node web/build.mjs          (produces web/dist/)
+  //   Local:  npx wrangler pages dev web/dist   (serves dist/ + functions/, reads .dev.vars)
+  //   Deploy: npx wrangler pages deploy web/dist
+  //
+  // Secrets are NOT stored here. Set them once per project:
+  //   npx wrangler pages secret put LAMBDA_URL
+  //   npx wrangler pages secret put LAMBDA_API_KEY
+  "name": "mm-8x8-led",
+  "compatibility_date": "2024-11-01",
+  "pages_build_output_dir": "dist"
+}

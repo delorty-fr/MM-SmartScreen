@@ -1,0 +1,4 @@
+# Local-only secrets for `wrangler pages dev`. Copy to `.dev.vars` (gitignored) and fill in.
+# The real values currently live in ../config/config.env (ESP_8x8_LAMBDA_URL / ESP_8x8_LAMBDA_API_KEY).
+LAMBDA_URL=https://xxxxxxxxxx.execute-api.us-west-2.amazonaws.com/default/8x8_lambda
+LAMBDA_API_KEY=your-x-api-key-here

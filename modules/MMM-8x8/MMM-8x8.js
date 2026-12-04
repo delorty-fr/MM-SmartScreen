@@ -11,8 +11,8 @@
 Module.register('MMM-8x8', {
   defaults: {
     iconsPerPage: 20,
-    lambdaUrl: null,
-    lambdaApiKey: null
+    backendUrl: null,
+    backendApiKey: null
   },
 
   getScripts: function () {
@@ -36,10 +36,10 @@ Module.register('MMM-8x8', {
     // respNotification -> FIFO queue of { resolve, reject } for in-flight requests. Responses are
     // correlated by type (the protocol has no request ids); one user, so FIFO per type is enough.
     this._pending = {};
-    // Hand the Lambda url/key to node_helper before any request (it needs them for the AWS calls).
+    // Hand the backend url/key to node_helper before any request (it needs them for the backend calls).
     this.sendSocketNotification('8x8_CONFIG', {
-      lambdaUrl: this.config.lambdaUrl,
-      lambdaApiKey: this.config.lambdaApiKey
+      backendUrl: this.config.backendUrl,
+      backendApiKey: this.config.backendApiKey
     });
     this._api = this.buildApi();
   },

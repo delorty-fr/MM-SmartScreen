@@ -8,8 +8,8 @@ const path = require("path");
 
 // Set from the module config (sent via the 8x8_CONFIG socket notification), same idea as
 // MMM-windy's `key: "${WINDY_API_KEY}"` — the value comes from an env var referenced in config.js.
-let LAMBDA_API_KEY = null;
-let LAMBDA_URL     = null;
+let BACKEND_API_KEY = null;
+let BACKEND_URL     = null;
 
 // Icon catalog dir, resolved relative to this module (robust to the MagicMirror CWD and OS).
 const ICONS_PATH   = path.join(__dirname, 'icons', 'categories')
@@ -91,25 +91,25 @@ module.exports = NodeHelper.create({
     console.log('socketNotificationReceived', notification, body)
 
     if (notification === '8x8_CONFIG') {
-      LAMBDA_URL     = body && body.lambdaUrl;
-      LAMBDA_API_KEY = body && body.lambdaApiKey;
-      console.log('8x8 config: lambdaUrl set =', !!LAMBDA_URL, ', apiKey set =', !!LAMBDA_API_KEY)
+      BACKEND_URL     = body && body.backendUrl;
+      BACKEND_API_KEY = body && body.backendApiKey;
+      console.log('8x8 config: backendUrl set =', !!BACKEND_URL, ', apiKey set =', !!BACKEND_API_KEY)
       return;
     }
 
-    // AWS calls need the config; bail (and surface an error) if it hasn't arrived/been set.
-    if ((notification === '8x8_UPDATE_ICON' || notification === '8x8_GET_ICON' || notification === '8x8_POWER_OFF' || notification === '8x8_POWER_ON' || notification === '8x8_SET_BRIGHTNESS') && !LAMBDA_URL) {
-      console.log('8x8: LAMBDA_URL not configured; ignoring', notification)
+    // backend calls need the config; bail (and surface an error) if it hasn't arrived/been set.
+    if ((notification === '8x8_UPDATE_ICON' || notification === '8x8_GET_ICON' || notification === '8x8_POWER_OFF' || notification === '8x8_POWER_ON' || notification === '8x8_SET_BRIGHTNESS') && !BACKEND_URL) {
+      console.log('8x8: BACKEND_URL not configured; ignoring', notification)
       this.sendSocketNotification('ERROR')
       return;
     }
 
     if (notification === '8x8_UPDATE_ICON') {
       const options = {
-        url: LAMBDA_URL,
+        url: BACKEND_URL,
         method: 'POST',
         headers: {
-          'X-Api-Key': LAMBDA_API_KEY,
+          'X-Api-Key': BACKEND_API_KEY,
           'Accept': 'application/json',
           'Content-Type': 'application/json',
         },
@@ -124,10 +124,10 @@ module.exports = NodeHelper.create({
       })
     } else if (notification === '8x8_SET_BRIGHTNESS') {
       const options = {
-        url: LAMBDA_URL,
+        url: BACKEND_URL,
         method: 'POST',
         headers: {
-          'X-Api-Key': LAMBDA_API_KEY,
+          'X-Api-Key': BACKEND_API_KEY,
           'Accept': 'application/json',
           'Content-Type': 'application/json',
         },
@@ -142,10 +142,10 @@ module.exports = NodeHelper.create({
       })
     } else if (notification === '8x8_POWER_OFF') {
       const options = {
-        url: LAMBDA_URL,
+        url: BACKEND_URL,
         method: 'POST',
         headers: {
-          'X-Api-Key': LAMBDA_API_KEY,
+          'X-Api-Key': BACKEND_API_KEY,
           'Accept': 'application/json',
           'Content-Type': 'application/json',
         },
@@ -160,10 +160,10 @@ module.exports = NodeHelper.create({
       })
     } else if (notification === '8x8_POWER_ON') {
       const options = {
-        url: LAMBDA_URL,
+        url: BACKEND_URL,
         method: 'POST',
         headers: {
-          'X-Api-Key': LAMBDA_API_KEY,
+          'X-Api-Key': BACKEND_API_KEY,
           'Accept': 'application/json',
           'Content-Type': 'application/json',
         },
@@ -178,10 +178,10 @@ module.exports = NodeHelper.create({
       })
     } else if (notification === '8x8_GET_ICON') {
       const options = {
-        url: LAMBDA_URL + '?current=1',   // returns the raw current icon (RGBA + delays)
+        url: BACKEND_URL + '?current=1',   // returns the raw current icon (RGBA + delays)
         method: 'GET',
         headers: {
-          'X-Api-Key': LAMBDA_API_KEY,
+          'X-Api-Key': BACKEND_API_KEY,
           'Accept': 'application/json',
           'Content-Type': 'application/json',
         },

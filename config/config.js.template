@@ -171,8 +171,8 @@ let config = {
 			position: "fullscreen_above",
 			config: {
 				iconsPerPage: 20,
-				lambdaUrl: "${ESP_8x8_LAMBDA_URL}",
-				lambdaApiKey: "${ESP_8x8_LAMBDA_API_KEY}"
+				backendUrl: "${ESP_8x8_BACKEND_URL}",
+				backendApiKey: "${ESP_8x8_BACKEND_API_KEY}"
 			}
 		},
 		{

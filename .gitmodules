@@ -1,0 +1,3 @@
+[submodule "modules/MMM-8x8/vendor/8x8-ui"]
+	path = modules/MMM-8x8/vendor/8x8-ui
+	url = https://github.com/delorty-fr/8x8-ui.git

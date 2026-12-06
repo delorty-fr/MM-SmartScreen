@@ -1,8 +1,9 @@
 /* Magic Mirror
  * Module: MMM-8x8
  *
- * Thin host over the shared 8x8-ui core (vendor/8x8-ui, github.com/delorty-fr/8x8-ui) — the same
- * vanilla-JS UI used by the standalone web app. All rendering + flow lives in ESP8x8.createApp();
+ * Thin host over the shared 8x8_ui core (vendor/8x8-ui, pulled from 8x8_esp32/8x8_ui via
+ * update-8x8-ui.sh) — the same vanilla-JS UI used by the standalone web app. All rendering + flow
+ * lives in ESP8x8.createApp();
  * this file only (a) loads the shared scripts/styles, (b) mounts the app, and (c) adapts the app's
  * Promise-based `api` to MagicMirror's socket round-trips with node_helper.js (unchanged).
  *
